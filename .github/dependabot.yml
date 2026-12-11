@@ -1,0 +1,15 @@
+# Dependabot version updates, weekly (AZR D1, CEO order 11 Dec 2026). Free on GitHub. Minor and patch grouped.
+version: 2
+updates:
+- package-ecosystem: npm
+  directory: /
+  schedule:
+    interval: weekly
+    day: sunday
+    time: 05:00
+    timezone: Asia/Qatar
+  groups:
+    minor-and-patch:
+      update-types:
+      - minor
+      - patch
