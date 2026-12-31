@@ -37,7 +37,7 @@ frames), then encode with ffmpeg.
 
 ## Prerequisites
 
-- **Node 18+**, **`playwright`** (`npm i playwright && npx playwright install chromium`),
+- **Node 20+**, **`playwright`** (`npm i playwright && npx playwright install chromium`),
   and **`ffmpeg`** on PATH (`ffmpeg -version` should work).
 - Run `scripts/render.mjs` from a directory where `playwright` resolves (this skill folder
   after `npm install`, or copy the script next to an existing Playwright install).

@@ -80,7 +80,7 @@ See [How it works](#how-it-works) for the details of each.
 
 ## Requirements
 
-- **Node.js 18+**
+- **Node.js 20+** (use a release that still gets security updates)
 - **Playwright + Chromium** — installed via `npm install` then `npx playwright install chromium`
 - **ffmpeg** on your `PATH` — verify with `ffmpeg -version`
   - Windows: `winget install Gyan.FFmpeg` · macOS: `brew install ffmpeg` · Debian/Ubuntu: `sudo apt install ffmpeg`
@@ -235,6 +235,25 @@ settings, supersampling, and audio — are in
 - **Is there audio?** — no; the capture is frame-only. See [Add a music / audio track](#add-a-music--audio-track).
 - **Does it need a GPU / display?** — no; it runs fully headless.
 
+## Security
+
+A page you render is code you run, in a browser on your machine. What the tool does about it:
+
+- The local server listens on `127.0.0.1` only, for the length of the render, and serves only the
+  folder that holds the page. Dotfiles (such as `.git`) are refused, and other web sites cannot
+  read from it.
+- Chromium runs with its sandbox on. Where the sandbox is not available (some containers, or
+  running as root) the tool prints a warning and continues without it.
+
+Changed in 0.3.0: a page can no longer load files from a dot-folder, and an `<iframe sandbox>`
+without `allow-same-origin` can no longer load module scripts, fonts or fetched data from the folder.
+
+What it does not do: a page can still read the other files in its own folder, follow symbolic
+links placed there, and use the network. Put an animation you did not write in a folder of its own,
+and render it on a machine or in a container without access to your internal network.
+
+Found a flaw? Write to info@azr.com.qa rather than opening a public issue.
+
 ## Project structure
 
 ```
@@ -242,6 +261,8 @@ html-animation-to-mp4/
 ├── SKILL.md                  # Claude skill definition (frontmatter + instructions)
 ├── scripts/
 │   └── render.mjs            # the converter (CLI entry)
+├── tests/
+│   └── security.test.mjs     # run with: npm test
 ├── references/
 │   └── how-it-works.md       # deep dive: modes, virtual clock, encoding, audio
 ├── package.json
