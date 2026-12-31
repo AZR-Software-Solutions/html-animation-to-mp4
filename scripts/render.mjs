@@ -83,9 +83,23 @@ const outFile = opts.out && opts.out !== "true"
   : path.join(serveDir, entryFile.replace(/\.(dc\.)?html?$/i, "") + ".mp4");
 const framesDir = fs.mkdtempSync(path.join(os.tmpdir(), "h2v-frames-"));
 
+// Windows looks in the working directory before PATH, so an ffmpeg.exe lying next to an
+// untrusted page would be run. Resolve it from PATH ourselves there.
+function findFfmpeg() {
+  if (process.platform !== "win32") return "ffmpeg";
+  for (const entry of (process.env.PATH || "").split(path.delimiter)) {
+    const dir = entry.replace(/^"|"$/g, "");
+    if (!path.isAbsolute(dir)) continue;
+    const exe = path.join(dir, "ffmpeg.exe");
+    if (fs.existsSync(exe)) return exe;
+  }
+  return null;
+}
+const ffmpeg = findFfmpeg();
+
 // ffmpeg preflight — fail fast with a clear message rather than after capturing frames.
 {
-  const probe = spawnSync("ffmpeg", ["-version"]);
+  const probe = ffmpeg ? spawnSync(ffmpeg, ["-version"]) : { status: 1 };
   if (probe.error || probe.status !== 0) {
     console.error("[h2v] ffmpeg not found on PATH. Install it (Windows: winget install Gyan.FFmpeg · macOS: brew install ffmpeg · Linux: apt install ffmpeg) and retry.");
     process.exit(1);
@@ -95,18 +109,27 @@ const framesDir = fs.mkdtempSync(path.join(os.tmpdir(), "h2v-frames-"));
 // ---- static server (relative fetches + CORS need http, not file://) ----
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".jsx": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".css": "text/css", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml", ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".mp4": "video/mp4", ".webm": "video/webm", ".mp3": "audio/mpeg" };
 const server = http.createServer((req, res) => {
-  let p = decodeURIComponent((req.url || "/").split("?")[0]);
+  const refuse = (status) => { res.writeHead(status); res.end(); };
+  // A web site open in another browser could point its own host name at this port (DNS rebinding).
+  if (req.headers.host !== `127.0.0.1:${port}`) return refuse(403);
+  let p;
+  try { p = decodeURIComponent((req.url || "/").split("?")[0]); } catch { return refuse(400); }
+  if (p.includes("\0")) return refuse(400);
   if (p === "/") p = "/" + entryFile;
   const fp = path.join(serveDir, p);
-  if (!fp.startsWith(serveDir)) { res.writeHead(403); res.end(); return; }
+  const rel = path.relative(serveDir, fp);
+  if (rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel)) return refuse(403);
+  // Dotfiles hold settings and credentials, never page assets.
+  if (rel !== entryFile && rel.split(path.sep).some((s) => s.startsWith("."))) return refuse(403);
   fs.readFile(fp, (e, buf) => {
     if (e) { res.writeHead(404); res.end("not found"); return; }
-    res.writeHead(200, { "content-type": TYPES[path.extname(fp).toLowerCase()] || "application/octet-stream", "access-control-allow-origin": "*" });
+    res.writeHead(200, { "content-type": TYPES[path.extname(fp).toLowerCase()] || "application/octet-stream" });
     res.end(buf);
   });
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
-const url = `http://127.0.0.1:${server.address().port}/${encodeURIComponent(entryFile)}`;
+const { port } = server.address();
+const url = `http://127.0.0.1:${port}/${encodeURIComponent(entryFile)}`;
 console.log(`[h2v] serving ${serveDir}\n[h2v] open   ${url}`);
 
 // ---- deterministic virtual clock (installed before page scripts when --virtual) ----
@@ -165,7 +188,18 @@ function VCLOCK_INIT() {
 
 // ---- launch ----
 const DC = "svg[data-om-exportable-video-with-duration-secs]";
-const browser = await chromium.launch({ headless: true });
+// Playwright leaves the Chromium sandbox off by default. Containers and root users often cannot
+// run it, so fall back there instead of failing.
+async function launchBrowser() {
+  try {
+    return await chromium.launch({ headless: true, chromiumSandbox: true });
+  } catch (e) {
+    if (!/sandbox/i.test(String(e))) throw e;
+    console.warn("[h2v] warning: the Chromium sandbox is not available here; continuing without it. Render only pages you trust.");
+    return chromium.launch({ headless: true });
+  }
+}
+const browser = await launchBrowser();
 const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: scale });
 const page = await ctx.newPage();
 page.on("pageerror", (e) => console.log("[pageerror]", String(e).slice(0, 200)));
@@ -204,8 +238,6 @@ await page.evaluate(() => Promise.all([...document.images].map((i) => (i.complet
 await page.waitForTimeout(1200);
 if (mode === "virtual") await page.evaluate(() => window.__vclock.goTo(0)).catch(() => {}); // settle t=0
 
-fs.rmSync(framesDir, { recursive: true, force: true });
-fs.mkdirSync(framesDir, { recursive: true });
 const targetHandle = selector ? await page.$(selector) : null;
 const shoot = (file) => (targetHandle ? targetHandle.screenshot({ path: file }) : page.screenshot({ path: file }));
 
@@ -237,7 +269,7 @@ const ff = ["-y", "-framerate", String(fps), "-i", path.join(framesDir, "f_%06d.
   ...vf, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", crf, "-preset", "slow",
   "-movflags", "+faststart", outFile];
 console.log(`[h2v] ffmpeg encoding -> ${outFile}`);
-const r = spawnSync("ffmpeg", ff, { stdio: ["ignore", "ignore", "inherit"] });
+const r = spawnSync(ffmpeg, ff, { stdio: ["ignore", "ignore", "inherit"] });
 if (r.status !== 0) { console.error("[h2v] ffmpeg failed — is ffmpeg installed and on PATH?"); process.exit(1); }
 if (!opts["keep-frames"]) fs.rmSync(framesDir, { recursive: true, force: true });
 console.log(`[h2v] DONE -> ${outFile}`);
