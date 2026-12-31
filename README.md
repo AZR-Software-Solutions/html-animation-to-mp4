@@ -245,6 +245,9 @@ A page you render is code you run, in a browser on your machine. What the tool d
 - Chromium runs with its sandbox on. Where the sandbox is not available (some containers, or
   running as root) the tool prints a warning and continues without it.
 
+Changed in 0.3.0: a page can no longer load files from a dot-folder, and an `<iframe sandbox>`
+without `allow-same-origin` can no longer load module scripts, fonts or fetched data from the folder.
+
 What it does not do: a page can still read the other files in its own folder, follow symbolic
 links placed there, and use the network. Put an animation you did not write in a folder of its own,
 and render it on a machine or in a container without access to your internal network.

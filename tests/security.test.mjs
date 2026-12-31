@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -79,6 +79,25 @@ test("a sibling folder sharing the name prefix is refused", async (t) => {
 test("dotfiles are refused", async (t) => {
   const p = await render(t, fixture(t)).port;
   assert.equal((await get(p, "/.hidden.txt")).status, 403);
+});
+
+test("dotfiles are refused under their Windows short name", { skip: process.platform !== "win32" }, async (t) => {
+  const f = fixture(t);
+  fs.mkdirSync(path.join(f.dir, ".settings"));
+  fs.writeFileSync(path.join(f.dir, ".settings", "plain.txt"), "hidden");
+  fs.writeFileSync(path.join(f.dir, "real~1.txt"), "asset");
+  const shortName = (p) => spawnSync("cmd.exe", ["/d", "/s", "/c", `"for %I in ("${p}") do @echo %~snxI"`],
+    { encoding: "utf8", windowsVerbatimArguments: true }).stdout.trim();
+  const file = shortName(path.join(f.dir, ".hidden.txt"));
+  const folder = shortName(path.join(f.dir, ".settings"));
+  if (!file.includes("~") || !folder.includes("~")) return t.skip("this drive has no short names");
+  const p = await render(t, f).port;
+  for (const target of [`/${file}`, `/${file.toLowerCase()}`, `/${folder}/plain.txt`]) {
+    const r = await get(p, target);
+    assert.notEqual(r.status, 200, target);
+    assert.ok(!r.body.includes("hidden"), target);
+  }
+  assert.equal((await get(p, "/real~1.txt")).body, "asset");
 });
 
 test("other origins cannot read responses", async (t) => {

@@ -108,6 +108,21 @@ const ffmpeg = findFfmpeg();
 
 // ---- static server (relative fetches + CORS need http, not file://) ----
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".jsx": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".css": "text/css", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml", ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".mp4": "video/mp4", ".webm": "video/webm", ".mp3": "audio/mpeg" };
+// Windows also answers to 8.3 short names (GIT~1 for .git), which carry no leading dot.
+// A folder listing shows only real names, so a name missing from it is an alias.
+function usesShortName(rel) {
+  if (process.platform !== "win32" || !rel.includes("~")) return false;
+  let dir = serveDir;
+  for (const part of rel.split(path.sep)) {
+    if (part.includes("~")) {
+      let names;
+      try { names = fs.readdirSync(dir); } catch { return true; }
+      if (!names.some((n) => n.toLowerCase() === part.toLowerCase())) return true;
+    }
+    dir = path.join(dir, part);
+  }
+  return false;
+}
 const server = http.createServer((req, res) => {
   const refuse = (status) => { res.writeHead(status); res.end(); };
   // A web site open in another browser could point its own host name at this port (DNS rebinding).
@@ -120,7 +135,7 @@ const server = http.createServer((req, res) => {
   const rel = path.relative(serveDir, fp);
   if (rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel)) return refuse(403);
   // Dotfiles hold settings and credentials, never page assets.
-  if (rel !== entryFile && rel.split(path.sep).some((s) => s.startsWith("."))) return refuse(403);
+  if (rel !== entryFile && (rel.split(path.sep).some((s) => s.startsWith(".")) || usesShortName(rel))) return refuse(403);
   fs.readFile(fp, (e, buf) => {
     if (e) { res.writeHead(404); res.end("not found"); return; }
     res.writeHead(200, { "content-type": TYPES[path.extname(fp).toLowerCase()] || "application/octet-stream" });

@@ -1,6 +1,6 @@
 {
   "name": "html-animation-to-mp4",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Render an HTML/CSS/JS animation — especially a Claude Design timeline artifact — to a clean MP4 via deterministic headless-browser frame capture + ffmpeg.",
   "type": "module",
   "bin": {
